@@ -27,6 +27,10 @@ Result: `true` or error
 Parameters: `db`  
 Result: `true` or error
 
+### EnableDbChangedListener
+
+Parameters: `db`, `enabled`
+
 ## Document API
 
 ### GetDoc
@@ -77,3 +81,13 @@ Result: `{rows:[]}` or error
 
 
 ### DeleteIndex
+
+## Listeners
+
+These use the reverse mechanism where PhoneGap/React lets native code invoke a named function that's handled by a callback registered by JS code.
+
+### DbChanged
+
+parameters: `db`, `docs`
+
+`docs` is an array of docIDs.
