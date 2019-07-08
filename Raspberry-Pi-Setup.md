@@ -49,7 +49,7 @@ Then, in another terminal outside of the docker container, copy the zip file to 
 
 ```sh
 # In a macOS shell:
-> docker container ls
+$ docker container ls
 
 CONTAINER ID        IMAGE               COMMAND             CREATED             STATUS              PORTS               NAMES
 364308b29218        ubuntu:18.04        "/bin/bash"         About an hour ago   Up About an hour    
@@ -61,7 +61,7 @@ docker cp 2017-08-16-raspbian-stretch-lite.zip 364308b29218:raspbian/raspbian.zi
 Now, perform the rest of the steps inside of the container (back in the other terminal).  First unzip the image:
 
 ```sh
-# In the macOS shell:
+# In the Docker container:
 cd raspbian
 unzip raspbian.zip
 ```
@@ -128,30 +128,37 @@ sed -i 's/^/#/g' /mnt/raspbian/etc/ld.so.preload
 
 Because we installed `qemu-user-static` earlier, our system now has the ability to run executables of another architecture inline so long as they are statically linked, and only take dynamic links against certain system libraries.  Combined with `chroot` this has the effect of turning the docker container into a makeshift Raspberry Pi emulator.  If you want to confirm this for yourself, run this before the next step:
 
-```
-> uname -m
+```sh
+$ uname -m
 x86_64
 ```
 
 Now it's time for the magic command!  Run `chroot` to change the system root to the Raspberry Pi filesystem:
 
 ```sh
-chroot /mnt/raspbian/ /bin/bash
+$ chroot /mnt/raspbian/ /bin/bash
 
 # Now try running uname again
-> uname -m
+$ uname -m
 armv7l
 ```
 
-Now we are emulating a Raspberry Pi environment, and so you can change it as you see fit and the image file that you copied way at the beginning will be updated to match.  However, we won't use the image file itself anymore.  For building LiteCore, we need to install `libicu-dev` though so let's do that:
+Now we are emulating a Raspberry Pi environment, and so you can change it as you see fit and the image file that you copied way at the beginning will be updated to match.  (However, we won't use the image file itself anymore.)
+
+For building LiteCore, we need to install `libicu-dev`, so let's do that:
 
 ```sh
 apt-get update
 apt-get install -y libicu-dev
 ```
 
-Notice the "armhf" entries as apt-get automatically pulls the correct architecture into the correct place on the filesystem.  Once that is done, simply exit out of the root by running `exit`.  Now you are back in `x64` land.
+(Notice the "`armhf`" entries being installed, as apt-get automatically pulls the correct architecture into the correct place on the filesystem.) 
 
+Once that is done, simply exit out of the root, back to `x64` land:
+
+```sh
+exit
+```
 
 ### Extract the libraries and headers
 
@@ -171,25 +178,17 @@ rsync -rzLR --safe-links \
 # as the "root" so the current folder will have those two
 # folders
 tar cfJv sysroot.tar.xz *
-
-# Revert the ld.so.preload fix, and clean up mounts
-# (Note that the loop devices persist after the docker
-# image is destroyed, so this is important)
-sed -i 's/^#//g' /mnt/raspbian/etc/ld.so.preload
-umount /mnt/raspbian/{dev/pts,dev,sys,proc,boot,}
-kpartx -d /dev/loop0
-losetup -d /dev/loop0
 ```
 
 This will take a few minutes, but in the end the file will be 100 - 125 MB.  You will get a bunch of messages about "symlink has no referent" and **it is important to make note of these**.  These are all symlinks from `/usr/lib` to `/lib` that `rsync` is not able to handle because they are pointing to absolute paths outside of the new directory tree.  I haven't found a way to deal with this yet, but on the host systems these symlinks will need to be recreated or else bad builds will happen.  
 
-### Copy the sysroot to the host filesystem:
+### Copy the sysroot to the host filesystem
 
 Now, outside the container in the other session, copy the compressed tar out of the container:
 
 ```sh
 # In the macOS shell:
-docker cp 364308b29218:raspbian/sysroot/mnt/raspbian/sysroot.tar.xz sysroot.tar.xz
+docker cp 364308b29218:raspbian/sysroot/sysroot.tar.xz sysroot.tar.xz
 ```
 
 Now extract the tarball somewhere (e.g. `$HOME/sysroot`). Finally we need to fix up the broken symlinks:
@@ -197,11 +196,24 @@ Now extract the tarball somewhere (e.g. `$HOME/sysroot`). Finally we need to fix
 For *each* of the failed symlink entries:
 
 1. **In the container:** Find out what it points to (`readlink <path that was in the message>`)
-2. **In the sysroot on the host machine:** make a symbolic link using the relative path (`ln -s ../../../lib/arm-linux-gnueabihf/<name from step 1>`)
+2. **In the sysroot on the host machine:** make a symbolic link using the relative path (`cd parent/dir/of/symlink && ln -s ../../../lib/arm-linux-gnueabihf/<name from step 1> <name of symlink>`)
 
 This is a tedious process, but it makes the sysroot portable and you may now reuse this sysroot and will not have to repeat this step unless you need a new version of it.  If you fail to do this step you will be met with some very odd linking and/or runtime errors because what will end up happening is since a static version of the same library exists in the same location as you are making these symlinks, these libraries will get statically linked into each unit instead of dynamically linked to all of them.  This especially causes problems with `libpthread` and `libc` since these two libraries are so tightly coupled.  
 
 Now the environment is ready for cross compilation.
+
+### Cleanup
+
+Finally we clean up the Docker image by reverting the `ld.so.preload` fix and unmounting the Raspbian disk image. (Note that the loop devices persist after the Docker image is destroyed, so this is important,)
+
+```sh
+# In the Docker shell:
+sed -i 's/^#//g' /mnt/raspbian/etc/ld.so.preload
+umount /mnt/raspbian/{dev/pts,dev,sys,proc,boot,}
+kpartx -d /dev/loop0
+losetup -d /dev/loop0
+```
+
 
 ## Part 3: Cross Compiling
 
@@ -257,7 +269,9 @@ $ ldd hello
 	/lib/ld-linux-armhf.so.3 (0x76f17000)
 ```
 
-## Part 4: Onward to libc++
+## Appendix: Onward to libc++
+
+LiteCore does build and run with GCC and its standard library, but for optimum compatibility we'd like to use Clang and libc++ as we do in our other Couchbase Lite builds. This requires a bit more work...
 
 The current stable version of Debian is Debian 9 (Stretch).  However, this version ships with very old versions of both clang and libc++ (3.8 and 3.5.2 respectively).  The current testing version (Debian 10 Buster) has made a nice upgrade to the 7.0 release for both.  So the only way to do this reliably is to target Buster only.  Building libc++ and libc++abi from source for ARM is required for earlier versions.  There are some issues doing this with 7.0, and the version of libunwind (which is a requirement on ARM) in 8.0 appears to have some kind of bug that causes rampant segfaults.  So in order to use libc++, you need to repeat the sysroot generation process with a version that contains "buster" in the name (the newest one will do), but in the section where you run `apt-get install -y libicu-dev` instead run `apt-get install -y libicu-dev libc++-dev libc++abi-dev`.  Then when you get to the `rsync` step, add another directory in before the `.` at the end:  `/mnt/raspbian/./usr/lib/llvm-7/`.  After that sysroot is set up, the new command to cross compile is as follows:
 
