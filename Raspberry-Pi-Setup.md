@@ -66,7 +66,7 @@ cd raspbian
 unzip raspbian.zip
 ```
 
-Now what you will have is a disk image containing the filesystem of Raspbian called `2019-06-20-raspbian-buster-lite.zip`.  This needs to be mounted read-write (which is something that is not reliably possible on macOS due to the filesystem being in the extv4 format) and tweaked.  Perform the following steps:
+Now what you will have is a disk image containing the filesystem of Raspbian called `2019-06-20-raspbian-buster-lite.img`.  This needs to be mounted read-write (which is something that is not reliably possible on macOS due to the filesystem being in the extv4 format) and tweaked.  Perform the following steps:
 
 ```sh
 # In the Docker container:
